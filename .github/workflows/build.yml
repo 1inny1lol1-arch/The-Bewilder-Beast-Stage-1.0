@@ -25,38 +25,58 @@ jobs:
           java-version: '21'
           distribution: temurin
 
-      - name: Install unzip
-        run: sudo apt-get update && sudo apt-get install -y unzip
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Extract uploaded ZIP
+      - name: Extract ZIP
         run: |
           mkdir -p mod-project
           ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+
           if [ -z "$ZIP" ]; then
-            echo "No ZIP file found!"
+            echo "No ZIP found!"
             exit 1
           fi
+
           unzip -o "$ZIP" -d mod-project
 
       - name: Find Gradle project
         run: |
           GRADLE_FILE=$(find mod-project -name gradlew -type f | head -n 1)
+
           if [ -z "$GRADLE_FILE" ]; then
             echo "No Gradle wrapper found!"
             exit 1
           fi
+
           echo "PROJECT_DIR=$(dirname "$GRADLE_FILE")" >> $GITHUB_ENV
           chmod +x "$GRADLE_FILE"
 
-      - name: Build Minecraft mod
+      - name: Build mod with automatic retries
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew build --no-daemon
+
+          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt of 4"
+
+            if ./gradlew build --no-daemon; then
+              echo "BUILD SUCCESSFUL!"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 4 ]; then
+              WAIT=$((attempt * 20))
+              echo "Build failed. Retrying in $WAIT seconds..."
+              sleep "$WAIT"
+            fi
+          done
+
+          echo "Build failed after 4 attempts."
+          exit 1
 
       - name: Upload finished JAR
         uses: actions/upload-artifact@v4
         with:
           name: Bewilderbeast-Mod-JAR
-          path: |
-            ${{ env.PROJECT_DIR }}/build/libs/*.jar
+          path: mod-project/**/build/libs/*.jar
           if-no-files-found: error
